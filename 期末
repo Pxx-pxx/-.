@@ -1,0 +1,489 @@
+// 迷宫生成与求解程序
+#include <windows.h>
+#include <iostream>
+#include <vector>
+#include <stack>
+#include <queue>
+#include <ctime>
+#include <cstdlib>
+#include <string>
+#include <algorithm>
+using namespace std;
+// 程序常量设置
+const int MAZE_WIDTH = 20;
+const int MAZE_HEIGHT = 15;
+const int CELL_SIZE = 30;
+const int WINDOW_WIDTH = 800;
+const int WINDOW_HEIGHT = 600;
+// 定义坐标结构
+struct Point {
+    int x;
+    int y;
+    Point(int _x = 0, int _y = 0) {
+        x = _x;
+        y = _y;
+    }
+    // 比较两个点是否相同
+    bool operator==(const Point& other) const {
+        return x == other.x && y == other.y;
+    }
+};
+// 定义单元格结构
+struct Cell {
+    bool visited;    // 是否被访问过
+    bool walls[4];   // 四个方向的墙壁：上、右、下、左
+    bool inPath;     // 是否在路径中
+    bool searched;   // 是否被搜索过
+    Cell() {
+        visited = false;
+        inPath = false;
+        searched = false;
+        for (int i = 0; i < 4; i++) {
+            walls[i] = true;
+        }
+    }
+};
+// 全局变量
+Cell maze[MAZE_WIDTH][MAZE_HEIGHT];  // 迷宫数据
+vector<Point> solution;               // 解决方案路径
+HWND mainWindow;                      // 主窗口句柄
+HINSTANCE appInstance;                // 应用程序实例
+// 控件句柄
+HWND btnGenerate, btnSolve, btnClear;
+HWND statusLabel;
+// 方向常量
+const int UP = 0;
+const int RIGHT = 1;
+const int DOWN = 2;
+const int LEFT = 3;
+// 初始化迷宫
+void initMaze() {
+    for (int x = 0; x < MAZE_WIDTH; x++) {
+        for (int y = 0; y < MAZE_HEIGHT; y++) {
+            maze[x][y] = Cell();
+        }
+    }
+    solution.clear();
+}
+// 检查点是否在迷宫范围内
+bool inBounds(int x, int y) {
+    return x >= 0 && x < MAZE_WIDTH && y >= 0 && y < MAZE_HEIGHT;
+}
+// 获取未访问的邻居
+vector<Point> getUnvisitedNeighbors(int x, int y) {
+    vector<Point> neighbors;
+    // 检查四个方向
+    int dx[4] = { 0, 1, 0, -1 };
+    int dy[4] = { -1, 0, 1, 0 };
+    for (int i = 0; i < 4; i++) {
+        int nx = x + dx[i];
+        int ny = y + dy[i];
+        if (inBounds(nx, ny) && !maze[nx][ny].visited) {
+            neighbors.push_back(Point(nx, ny));
+        }
+    }
+    return neighbors;
+}
+// 移除两个单元格之间的墙
+void breakWall(int x1, int y1, int x2, int y2) {
+    if (x1 == x2) {
+        if (y1 < y2) {
+            maze[x1][y1].walls[DOWN] = false;
+            maze[x2][y2].walls[UP] = false;
+        }
+        else {
+            maze[x1][y1].walls[UP] = false;
+            maze[x2][y2].walls[DOWN] = false;
+        }
+    }
+    else if (y1 == y2) {
+        if (x1 < x2) {
+            maze[x1][y1].walls[RIGHT] = false;
+            maze[x2][y2].walls[LEFT] = false;
+        }
+        else {
+            maze[x1][y1].walls[LEFT] = false;
+            maze[x2][y2].walls[RIGHT] = false;
+        }
+    }
+}
+// 生成迷宫 - 使用深度优先搜索
+void generateMaze() {
+    initMaze();
+   // 使用栈来存储路径
+    stack<Point> cellStack;
+    // 从起点开始
+    int startX = 0;
+    int startY = 0;
+    maze[startX][startY].visited = true;
+    cellStack.push(Point(startX, startY));
+
+    while (!cellStack.empty()) {
+        Point current = cellStack.top();
+        // 获取未访问的邻居
+        vector<Point> neighbors = getUnvisitedNeighbors(current.x, current.y);
+        if (!neighbors.empty()) {
+            // 随机选择一个邻居
+            size_t randomIndex = static_cast<size_t>(rand()) % neighbors.size();
+            Point next = neighbors[randomIndex];
+           // 拆除墙壁
+            breakWall(current.x, current.y, next.x, next.y);
+            // 标记为已访问并压栈
+            maze[next.x][next.y].visited = true;
+            cellStack.push(next);
+        }
+        else {
+            // 回溯
+            cellStack.pop();
+        }
+    }
+
+    // 打开入口和出口
+    maze[0][0].walls[UP] = false;
+    maze[MAZE_WIDTH - 1][MAZE_HEIGHT - 1].walls[DOWN] = false;
+}
+   // 获取可通行的邻居
+vector<Point> getPassableNeighbors(int x, int y) {
+    vector<Point> neighbors;
+
+    // 检查四个方向，如果没有墙就可以通过
+    if (!maze[x][y].walls[UP] && y > 0) {
+        neighbors.push_back(Point(x, y - 1));
+    }
+    if (!maze[x][y].walls[RIGHT] && x < MAZE_WIDTH - 1) {
+        neighbors.push_back(Point(x + 1, y));
+    }
+    if (!maze[x][y].walls[DOWN] && y < MAZE_HEIGHT - 1) {
+        neighbors.push_back(Point(x, y + 1));
+    }
+    if (!maze[x][y].walls[LEFT] && x > 0) {
+        neighbors.push_back(Point(x - 1, y));
+    }
+
+    return neighbors;
+}
+// 计算曼哈顿距离
+int manhattanDistance(int x1, int y1, int x2, int y2) {
+    return abs(x1 - x2) + abs(y1 - y2);
+}
+// A*算法寻找路径
+bool findPath() {
+    // 重置搜索状态
+    for (int x = 0; x < MAZE_WIDTH; x++) {
+        for (int y = 0; y < MAZE_HEIGHT; y++) {
+            maze[x][y].searched = false;
+            maze[x][y].inPath = false;
+        }
+    }
+    solution.clear();
+    // 起点和终点
+    Point start(0, 0);
+    Point end(MAZE_WIDTH - 1, MAZE_HEIGHT - 1);
+    // 三个主要数组
+    int gScore[MAZE_WIDTH][MAZE_HEIGHT];  // 从起点到当前点的实际距离
+    int fScore[MAZE_WIDTH][MAZE_HEIGHT];  // 估计的总距离
+    Point cameFrom[MAZE_WIDTH][MAZE_HEIGHT];  // 路径回溯
+    // 初始化数组
+    for (int x = 0; x < MAZE_WIDTH; x++) {
+        for (int y = 0; y < MAZE_HEIGHT; y++) {
+            gScore[x][y] = 999999;
+            fScore[x][y] = 999999;
+            cameFrom[x][y] = Point(-1, -1);
+        }
+    }
+    // 设置起点
+    gScore[start.x][start.y] = 0;
+    fScore[start.x][start.y] = manhattanDistance(start.x, start.y, end.x, end.y);
+    // 开放列表
+    vector<Point> openList;
+    openList.push_back(start);
+
+    while (!openList.empty()) {
+        // 找到fScore最小的点
+        size_t bestIndex = 0;
+        for (size_t i = 1; i < openList.size(); i++) {
+            Point p1 = openList[i];
+            Point p2 = openList[bestIndex];
+            if (fScore[p1.x][p1.y] < fScore[p2.x][p2.y]) {
+                bestIndex = i;
+            }
+        }
+
+        Point current = openList[bestIndex];
+
+        // 如果到达终点
+        if (current == end) {
+            // 重建路径
+            while (current.x != -1) {
+                solution.push_back(current);
+                maze[current.x][current.y].inPath = true;
+                current = cameFrom[current.x][current.y];
+            }
+            reverse(solution.begin(), solution.end());
+            return true;
+        }
+
+        // 从开放列表中移除
+        openList.erase(openList.begin() + static_cast<int>(bestIndex));
+        maze[current.x][current.y].searched = true;
+
+        // 检查邻居
+        vector<Point> neighbors = getPassableNeighbors(current.x, current.y);
+
+        for (Point neighbor : neighbors) {
+            if (maze[neighbor.x][neighbor.y].searched) {
+                continue;
+            }
+
+            // 计算新的gScore
+            int newGScore = gScore[current.x][current.y] + 1;
+
+            if (newGScore < gScore[neighbor.x][neighbor.y]) {
+                cameFrom[neighbor.x][neighbor.y] = current;
+                gScore[neighbor.x][neighbor.y] = newGScore;
+                fScore[neighbor.x][neighbor.y] = newGScore +
+                    manhattanDistance(neighbor.x, neighbor.y, end.x, end.y);
+
+                // 如果不在开放列表中，加入
+                bool found = false;
+                for (Point p : openList) {
+                    if (p == neighbor) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    openList.push_back(neighbor);
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
+// 清除路径
+void clearPath() {
+    for (int x = 0; x < MAZE_WIDTH; x++) {
+        for (int y = 0; y < MAZE_HEIGHT; y++) {
+            maze[x][y].inPath = false;
+            maze[x][y].searched = false;
+        }
+    }
+    solution.clear();
+}
+// 绘制函数
+void drawMaze(HDC hdc) {
+    // 清空背景
+    HBRUSH whiteBrush = CreateSolidBrush(RGB(255, 255, 255));
+    RECT bgRect = { 0, 0, WINDOW_WIDTH, WINDOW_HEIGHT };
+    FillRect(hdc, &bgRect, whiteBrush);
+    DeleteObject(whiteBrush);
+    // 计算迷宫绘制位置
+    int mazePixelWidth = MAZE_WIDTH * CELL_SIZE;
+    int mazePixelHeight = MAZE_HEIGHT * CELL_SIZE;
+    int mazeX = (WINDOW_WIDTH - mazePixelWidth) / 2;
+    int mazeY = 100;
+    // 绘制所有单元格
+    for (int x = 0; x < MAZE_WIDTH; x++) {
+        for (int y = 0; y < MAZE_HEIGHT; y++) {
+            Cell cell = maze[x][y];
+            int cellX = mazeX + x * CELL_SIZE;
+            int cellY = mazeY + y * CELL_SIZE;
+
+            // 绘制搜索过的区域
+            if (cell.searched) {
+                HBRUSH searchBrush = CreateSolidBrush(RGB(200, 230, 255));
+                RECT searchRect = { cellX, cellY, cellX + CELL_SIZE, cellY + CELL_SIZE };
+                FillRect(hdc, &searchRect, searchBrush);
+                DeleteObject(searchBrush);
+            }
+
+            // 绘制路径
+            if (cell.inPath) {
+                HBRUSH pathBrush = CreateSolidBrush(RGB(255, 255, 0));
+                RECT pathRect = { cellX, cellY, cellX + CELL_SIZE, cellY + CELL_SIZE };
+                FillRect(hdc, &pathRect, pathBrush);
+                DeleteObject(pathBrush);
+            }
+            // 绘制墙壁
+            HPEN wallPen = CreatePen(PS_SOLID, 2, RGB(0, 0, 0));
+            HPEN oldPen = (HPEN)SelectObject(hdc, wallPen);
+            if (cell.walls[UP]) {
+                MoveToEx(hdc, cellX, cellY, NULL);
+                LineTo(hdc, cellX + CELL_SIZE, cellY);
+            }
+            if (cell.walls[RIGHT]) {
+                MoveToEx(hdc, cellX + CELL_SIZE, cellY, NULL);
+                LineTo(hdc, cellX + CELL_SIZE, cellY + CELL_SIZE);
+            }
+            if (cell.walls[DOWN]) {
+                MoveToEx(hdc, cellX, cellY + CELL_SIZE, NULL);
+                LineTo(hdc, cellX + CELL_SIZE, cellY + CELL_SIZE);
+            }
+            if (cell.walls[LEFT]) {
+                MoveToEx(hdc, cellX, cellY, NULL);
+                LineTo(hdc, cellX, cellY + CELL_SIZE);
+            }
+            SelectObject(hdc, oldPen);
+            DeleteObject(wallPen);
+        }
+    }
+    // 绘制起点和终点
+    HBRUSH startBrush = CreateSolidBrush(RGB(0, 255, 0));
+    HBRUSH endBrush = CreateSolidBrush(RGB(255, 0, 0));
+
+    int startX = mazeX;
+    int startY = mazeY;
+    int endX = mazeX + (MAZE_WIDTH - 1) * CELL_SIZE;
+    int endY = mazeY + (MAZE_HEIGHT - 1) * CELL_SIZE;
+
+    RECT startRect = { startX, startY, startX + CELL_SIZE, startY + CELL_SIZE };
+    RECT endRect = { endX, endY, endX + CELL_SIZE, endY + CELL_SIZE };
+
+    FillRect(hdc, &startRect, startBrush);
+    FillRect(hdc, &endRect, endBrush);
+
+    DeleteObject(startBrush);
+    DeleteObject(endBrush);
+    // 绘制路径连线
+    if (!solution.empty()) {
+        HPEN pathPen = CreatePen(PS_SOLID, 3, RGB(255, 165, 0));
+        HPEN oldPen = (HPEN)SelectObject(hdc, pathPen);
+
+        for (size_t i = 0; i < solution.size() - 1; i++) {
+            int x1 = mazeX + solution[i].x * CELL_SIZE + CELL_SIZE / 2;
+            int y1 = mazeY + solution[i].y * CELL_SIZE + CELL_SIZE / 2;
+            int x2 = mazeX + solution[i + 1].x * CELL_SIZE + CELL_SIZE / 2;
+            int y2 = mazeY + solution[i + 1].y * CELL_SIZE + CELL_SIZE / 2;
+
+            MoveToEx(hdc, x1, y1, NULL);
+            LineTo(hdc, x2, y2);
+        }
+
+        SelectObject(hdc, oldPen);
+        DeleteObject(pathPen);
+    }
+    // 绘制说明文字
+    SetTextColor(hdc, RGB(0, 0, 0));
+    SetBkMode(hdc, TRANSPARENT);
+
+    TextOut(hdc, 20, 20, L"迷宫生成与求解程序", 9);
+    TextOut(hdc, 20, 550, L"绿色：起点   红色：终点   黄色：路径   浅蓝：搜索区域", 28);
+    // 显示路径长度
+    if (!solution.empty()) {
+        wchar_t lengthText[50];
+        swprintf_s(lengthText, 50, L"路径长度：%d", static_cast<int>(solution.size()));
+        TextOut(hdc, 600, 20, lengthText, static_cast<int>(wcslen(lengthText)));
+    }
+}
+// 窗口消息处理函数
+LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+
+    case WM_CREATE:
+        // 初始化随机数（使用 static_cast 消除警告）
+        srand(static_cast<unsigned int>(time(NULL)));
+
+        // 生成初始迷宫
+        generateMaze();
+
+        // 创建按钮（使用宽字符）
+        btnGenerate = CreateWindow(L"BUTTON", L"生成迷宫",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            50, 50, 100, 30, hwnd, (HMENU)1, appInstance, NULL);
+
+        btnSolve = CreateWindow(L"BUTTON", L"寻找路径",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            170, 50, 100, 30, hwnd, (HMENU)2, appInstance, NULL);
+
+        btnClear = CreateWindow(L"BUTTON", L"清除路径",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            290, 50, 100, 30, hwnd, (HMENU)3, appInstance, NULL);
+
+        break;
+
+    case WM_COMMAND:
+        switch (LOWORD(wParam)) {
+        case 1:  // 生成迷宫
+            generateMaze();
+            InvalidateRect(hwnd, NULL, TRUE);
+            break;
+
+        case 2:  // 寻找路径
+            if (findPath()) {
+                InvalidateRect(hwnd, NULL, TRUE);
+            }
+            else {
+                MessageBox(hwnd, L"没有找到路径！", L"提示", MB_OK);
+            }
+            break;
+
+        case 3:  // 清除路径
+            clearPath();
+            InvalidateRect(hwnd, NULL, TRUE);
+            break;
+        }
+        break;
+
+    case WM_PAINT:
+    {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+
+        drawMaze(hdc);
+
+        EndPaint(hwnd, &ps);
+    }
+    break;
+
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        break;
+
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        break;
+
+    default:
+        return DefWindowProc(hwnd, msg, wParam, lParam);
+    }
+
+    return 0;
+}
+// 主函数
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
+    LPSTR lpCmdLine, int nCmdShow) {
+
+    appInstance = hInstance;
+
+    // 注册窗口类（使用宽字符）
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = WindowProc;
+    wc.hInstance = hInstance;
+    wc.lpszClassName = L"MazeAppClass";
+    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+
+    RegisterClassW(&wc);
+    // 创建窗口（使用宽字符）
+    mainWindow = CreateWindowW(
+        L"MazeAppClass",
+        L"我的迷宫程序",
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT,
+        WINDOW_WIDTH, WINDOW_HEIGHT,
+        NULL, NULL, hInstance, NULL
+    );
+    // 显示窗口
+    ShowWindow(mainWindow, nCmdShow);
+    UpdateWindow(mainWindow);
+    // 消息循环
+    MSG msg;
+    while (GetMessage(&msg, NULL, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
+
+    return (int)msg.wParam;
+}
